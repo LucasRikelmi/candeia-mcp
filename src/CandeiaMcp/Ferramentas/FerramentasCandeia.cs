@@ -10,7 +10,7 @@ namespace CandeiaMcp.Ferramentas;
 public sealed record MunicipioEncontrado(string CodigoIbge, string Nome, string Uf, long Populacao2022);
 public sealed record ResultadoBusca(int Total, IReadOnlyList<MunicipioEncontrado> Municipios, string? Aviso);
 
-public sealed record Confianca(double Ate100Metros, double Acima1Km, int Amostra);
+public sealed record Confianca(double Ate100Metros, double Acima1Km, int RespostasNoBenchmark, string ComoFoiMedido);
 public sealed record ResultadoEndereco(
     string Municipio, string Cor, string Metodo, string Precisao, double? Latitude, double? Longitude,
     double? RaioMetros, Confianca? Confianca, string? ViaEncontrada, string? Motivo, string? Aviso, string Fonte);
@@ -26,6 +26,9 @@ public sealed class FerramentasCandeia(MotorCandeia motor, BaseMunicipal dados)
     private const int MaxResultados = 20;
     private const string FonteIndice =
         "IBGE, CNEFE, Censo Demográfico 2022. Índice: Candeia (https://github.com/LucasRikelmi/candeia), CC BY 4.0.";
+    // Sem isto, o modelo apresenta a fração como acerto em relação ao local real.
+    private const string ComoFoiMedido =
+        "Fração das respostas do benchmark com a mesma cor e faixa de raio. O benchmark é sintético e compara com o próprio CNEFE, não com pontos conferidos em campo.";
     private const string FonteResumo = "IBGE, CNEFE e Censo Demográfico 2022.";
 
     [McpServerTool(Name = "buscar_municipio", ReadOnly = true, Idempotent = true, OpenWorld = false, UseStructuredContent = true)]
@@ -74,7 +77,7 @@ public sealed class FerramentasCandeia(MotorCandeia motor, BaseMunicipal dados)
             (lat, lon) = (Numero(coord, "lat"), Numero(coord, "lon"));
         Confianca? confianca = null;
         if (r.TryGetProperty("confianca", out var c) && c.ValueKind == JsonValueKind.Object)
-            confianca = new(c.GetProperty("ate100m").GetDouble(), c.GetProperty("acima1km").GetDouble(), c.GetProperty("amostra").GetInt32());
+            confianca = new(c.GetProperty("ate100m").GetDouble(), c.GetProperty("acima1km").GetDouble(), c.GetProperty("amostra").GetInt32(), ComoFoiMedido);
 
         return new ResultadoEndereco($"{m.Nome} ({m.Uf})", cor, metodo, Precisao(metodo), lat, lon, raio, confianca,
             Texto(r, "viaKey"), Texto(r, "motivo"), Aviso(metodo, raio), FonteIndice);

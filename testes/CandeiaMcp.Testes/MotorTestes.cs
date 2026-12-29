@@ -40,6 +40,15 @@ public sealed class MotorTestes : IDisposable
     }
 
     [Fact]
+    public async Task ConfiancaDizQueNaoFoiMedidaEmCampo()
+    {
+        using var motor = new MotorCandeia(_servidor.CriarIndice());
+        var ferramentas = new FerramentasCandeia(motor, BaseMunicipal.Carregar());
+        var r = await ferramentas.GeocodificarEndereco("Rua das Flores, 100", IndiceFalso.Codigo, ct: Ct);
+        Assert.Contains("não com pontos conferidos em campo", r.Confianca!.ComoFoiMedido);
+    }
+
+    [Fact]
     public async Task ArquivoAdulteradoERecusadoENaoVaiParaOCache()
     {
         _servidor.Adulterar();
