@@ -11,14 +11,23 @@ public sealed class BaseMunicipalTestes
     [InlineData("goiania")]
     [InlineData("Goiânia - GO")]
     [InlineData("GOIÂNIA/GO")]
-    public void EncontraGoiania(string texto) => Assert.Equal("5208707", Assert.Single(Dados.Buscar(texto)).Codigo);
+    public void EncontraGoiania(string texto) => Assert.Equal("5208707", Assert.Single(Dados.Resolver(texto)).Codigo);
 
     [Fact]
     public void HomonimosVoltamTodos()
     {
-        var achados = Dados.Buscar("Bom Jesus");
+        var achados = Dados.Resolver("Bom Jesus");
         Assert.Equal(["PB", "PI", "RN", "RS", "SC"], achados.Select(m => m.Uf).Order());
-        Assert.Equal("PI", Assert.Single(Dados.Buscar("Bom Jesus PI")).Uf);
+        Assert.Equal("PI", Assert.Single(Dados.Resolver("Bom Jesus PI")).Uf);
+    }
+
+    [Fact]
+    public void BuscaMostraNomesMaisLongosDepoisDosExatos()
+    {
+        var achados = Dados.Buscar("Bom Jesus");
+        Assert.All(achados.Take(5), m => Assert.Equal("Bom Jesus", m.Nome));
+        Assert.Contains(achados, m => m.Nome == "Bom Jesus de Goiás");
+        Assert.Equal("Bom Jesus de Goiás", Assert.Single(Dados.Buscar("Bom Jesus", "GO")).Nome);
     }
 
     [Fact]

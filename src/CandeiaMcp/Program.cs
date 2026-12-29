@@ -4,6 +4,8 @@ using CandeiaMcp.Motor;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using ModelContextProtocol;
+using ModelContextProtocol.Protocol;
 
 var builder = Host.CreateApplicationBuilder(args);
 
@@ -19,6 +21,12 @@ builder.Services.AddSingleton(_ => BaseMunicipal.Carregar());
 builder.Services
     .AddMcpServer()
     .WithStdioServerTransport()
+    .WithRequestFilters(f => f.AddCallToolFilter(proximo => async (pedido, ct) =>
+    {
+        // Entrada inválida é resposta esperada para o cliente, não defeito do servidor: não vai para o log.
+        try { return await proximo(pedido, ct); }
+        catch (McpException e) { return new CallToolResult { IsError = true, Content = [new TextContentBlock { Text = e.Message }] }; }
+    }))
     .WithTools<FerramentasCandeia>();
 
 await builder.Build().RunAsync();

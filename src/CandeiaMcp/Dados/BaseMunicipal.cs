@@ -46,26 +46,40 @@ public sealed class BaseMunicipal
     public Municipio? PorCodigo(string codigo) => _porCodigo.GetValueOrDefault(codigo.Trim());
 
     /// <summary>
-    /// Aceita "Trindade", "Trindade GO", "Trindade/GO" e "Trindade - GO". Nome exato vem antes de nome parcial.
+    /// Aceita "Trindade", "Trindade GO", "Trindade/GO" e "Trindade - GO". Nome exato vem primeiro, depois os
+    /// que começam assim, depois os que só contêm o texto. Dentro de cada grupo, do mais ao menos populoso.
     /// </summary>
     public IReadOnlyList<Municipio> Buscar(string texto, string? uf = null)
     {
         if (PorCodigo(texto) is { } direto) return [direto];
-        var chave = Normalizar(texto);
+        var (chave, filtro) = Interpretar(texto, uf);
         if (chave.Length == 0) return [];
-        var filtro = string.IsNullOrWhiteSpace(uf) ? null : uf.Trim().ToUpperInvariant();
+        return [.. _chaves
+            .Where(c => (filtro is null || c.Municipio.Uf == filtro) && c.Chave.Contains(chave))
+            .OrderBy(c => c.Chave == chave ? 0 : c.Chave.StartsWith(chave) ? 1 : 2)
+            .ThenByDescending(c => c.Municipio.Populacao)
+            .Select(c => c.Municipio)];
+    }
 
-        if (filtro is null && chave.LastIndexOf(' ') is > 0 and var corte)
+    /// <summary>Só os de nome idêntico, ou os parciais quando nenhum é idêntico. Serve para decidir sem perguntar.</summary>
+    public IReadOnlyList<Municipio> Resolver(string texto)
+    {
+        var achados = Buscar(texto);
+        var chave = Interpretar(texto, null).Chave;
+        var exatos = achados.Where(m => Normalizar(m.Nome) == chave).ToList();
+        return exatos.Count > 0 ? exatos : achados;
+    }
+
+    private (string Chave, string? Uf) Interpretar(string texto, string? uf)
+    {
+        var chave = Normalizar(texto);
+        if (!string.IsNullOrWhiteSpace(uf)) return (chave, uf.Trim().ToUpperInvariant());
+        if (chave.LastIndexOf(' ') is > 0 and var corte)
         {
             var fim = chave[(corte + 1)..].ToUpperInvariant();
-            if (_chaves.Any(c => c.Municipio.Uf == fim) && !_chaves.Any(c => c.Chave == chave))
-                (chave, filtro) = (chave[..corte], fim);
+            if (_chaves.Any(c => c.Municipio.Uf == fim) && !_chaves.Any(c => c.Chave == chave)) return (chave[..corte], fim);
         }
-
-        var naUf = _chaves.Where(c => filtro is null || c.Municipio.Uf == filtro).ToList();
-        var exatos = naUf.Where(c => c.Chave == chave).ToList();
-        var achados = exatos.Count > 0 ? exatos : naUf.Where(c => c.Chave.Contains(chave)).ToList();
-        return [.. achados.Select(c => c.Municipio).OrderByDescending(m => m.Populacao)];
+        return (chave, null);
     }
 
     public ResumoCnefe Resumir(Municipio m)

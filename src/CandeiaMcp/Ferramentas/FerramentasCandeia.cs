@@ -96,14 +96,14 @@ public sealed class FerramentasCandeia(MotorCandeia motor, BaseMunicipal dados)
 
     private Municipio Resolver(string texto)
     {
-        var achados = dados.Buscar(texto ?? "");
+        var achados = dados.Resolver(texto ?? "");
         return achados.Count switch
         {
             1 => achados[0],
             0 => throw new McpException($"Município \"{texto}\" não encontrado. Use buscar_municipio."),
             _ => throw new McpException($"\"{texto}\" pode ser mais de um município: " +
                 string.Join("; ", achados.Take(8).Select(m => $"{m.Nome} ({m.Uf}), código {m.Codigo}")) +
-                (achados.Count > 8 ? $"; e mais {achados.Count - 8}" : "") + ". Pergunte qual é e informe o código."),
+                (achados.Count > 8 ? $"; e mais {achados.Count - 8}" : "") + ". Pode haver nomes mais longos que começam assim; veja em buscar_municipio. Pergunte qual é e informe o código."),
         };
     }
 
