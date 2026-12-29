@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/CandeiaMcp/CandeiaMcp.csproj" />
+  </Folder>
+  <Folder Name="/testes/">
+    <Project Path="testes/CandeiaMcp.Testes/CandeiaMcp.Testes.csproj" />
+  </Folder>
+</Solution>

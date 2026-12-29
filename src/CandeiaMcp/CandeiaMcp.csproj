@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <InvariantGlobalization>false</InvariantGlobalization>
+    <AssemblyName>candeia-mcp</AssemblyName>
+    <Version>0.1.0</Version>
+    <Authors>Lucas Rikelmi</Authors>
+    <PackageId>LucasRikelmi.CandeiaMcp</PackageId>
+    <PackAsTool>true</PackAsTool>
+    <ToolCommandName>candeia-mcp</ToolCommandName>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <Description>Servidor MCP para o candeia: geocodificação de endereços brasileiros com o CNEFE 2022 (IBGE).</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Jint" Version="4.19.0" />
+    <PackageReference Include="Microsoft.Extensions.Hosting" Version="11.0.1" />
+    <PackageReference Include="ModelContextProtocol" Version="2.5.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <Content Include="candeia/**;dados/**" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <InternalsVisibleTo Include="CandeiaMcp.Testes" />
+  </ItemGroup>
+</Project>

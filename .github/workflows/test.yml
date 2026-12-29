@@ -1,0 +1,30 @@
+name: test
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  testes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - run: dotnet test --filter-not-trait "Category=Rede"
+  comparacao:
+    # O C# e o Node precisam dar a mesma resposta, byte a byte. Baixa ~12 MB do índice publicado.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node comparacao/gerar-referencia.mjs
+      - run: git diff --exit-code comparacao/referencia.jsonl
+      - run: dotnet test --filter-trait "Category=Rede"
