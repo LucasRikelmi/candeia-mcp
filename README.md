@@ -2,14 +2,14 @@
 
 Servidor [MCP](https://modelcontextprotocol.io/) em C# que dá a um assistente de IA a geocodificação de endereços brasileiros do [candeia](https://github.com/LucasRikelmi/candeia). Roda na sua máquina, sem chave de API e sem custo por consulta.
 
-O modelo de linguagem escolhe a ferramenta. A coordenada vem do CNEFE 2022 (IBGE), com raio de erro, e nunca do modelo.
+O modelo de linguagem escolhe a ferramenta. A coordenada vem do CNEFE 2022 (IBGE), com raio de erro estimado, e nunca do modelo.
 
 ## Ferramentas
 
 | Ferramenta | O que faz |
 |---|---|
 | `buscar_municipio` | Acha o código IBGE pelo nome. Nomes repetidos em vários estados voltam todos. |
-| `geocodificar_endereco` | Converte um endereço em coordenada, com método, raio em metros e aviso quando o ponto é impreciso. Endereço não encontrado volta sem coordenada. |
+| `geocodificar_endereco` | Converte um endereço em coordenada, com método, raio estimado em metros, bairro e km encontrados, e aviso sobre a precisão. Endereço não encontrado volta sem coordenada. |
 | `resumir_cnefe` | Totais do CNEFE 2022 de um município: endereços, sem número, domicílios, ensino, saúde, obras, apartamentos. |
 
 ## Uso
@@ -42,7 +42,7 @@ Depois, pergunte algo como "onde fica a Av. T-63, 1200, em Goiânia?".
 ```
 cliente MCP  <- stdio, JSON-RPC ->  candeia-mcp (C#)
                                       ├─ FerramentasCandeia  valida a entrada e explica o resultado
-                                      ├─ MotorCandeia        executa o candeia 1.2.0 com o Jint
+                                      ├─ MotorCandeia        executa o candeia 1.3.1 com o Jint
                                       ├─ IndiceHttp          download, sha256 e cache em disco
                                       └─ BaseMunicipal       municípios e totais do CNEFE
 ```
@@ -58,17 +58,19 @@ Variáveis opcionais: `CANDEIA_BASE` (endereço de um espelho do índice) e `CAN
 
 ```sh
 dotnet test --filter-not-trait "Category=Rede"   # sem rede
-dotnet test --filter-trait "Category=Rede"       # 300 consultas comparadas com o Node, cerca de 1 min
+dotnet test --filter-trait "Category=Rede"       # consultas comparadas com o Node, cerca de 1 min
 ```
 
-A comparação exige que o C# devolva o mesmo JSON que o candeia no Node em 300 consultas, sorteadas em Trindade, Cruzeiro do Sul, Palmas, Brasília e Goiânia. Ela prova que a integração não muda o resultado. A precisão do motor está medida no [repositório do candeia](https://github.com/LucasRikelmi/candeia).
+A comparação exige que o C# devolva o mesmo JSON que o candeia no Node em 314 consultas. 300 são sorteadas em Trindade, Cruzeiro do Sul, Palmas, Brasília e Goiânia. As demais são casos fixos: km de rodovia, complemento sem vírgula, grafia antiga e nome de rua problemático. Ela prova que a integração não muda o resultado, não que ele está certo: um erro do motor aparece igual nos dois lados. Por isso, `CasosEscritosAMaoTestes.cs` confere respostas com o resultado esperado escrito à mão.
 
-Para atualizar o candeia, troque a pasta `src/CandeiaMcp/candeia` e rode `node comparacao/gerar-referencia.mjs`.
+Para atualizar o candeia, copie `src/` do pacote do npm para `src/CandeiaMcp/candeia`, ajuste a versão no `package.json` de lá e rode `node comparacao/gerar-referencia.mjs`.
 
 ## Limites
 
+- **O raio não é garantia.** Em teste do candeia 1.3.0 com coordenadas de outras fontes, só de 28% a 43% dos erros ficaram dentro dele, e de 40% a 93% dos pontos ficaram a até 100 m, conforme a base. É medição provisória, em amostra de desenvolvimento ([notas da versão](https://github.com/LucasRikelmi/candeia/releases/tag/v1.3.0)). As frações do campo `confianca` comparam com o próprio CNEFE e são mais otimistas.
+- **Km de rodovia** não localiza o ponto. A resposta traz o km pedido e um ponto da via.
 - O CNEFE é de 2022. Endereços novos não aparecem.
-- Endereço sem número costuma voltar só com a rua, e o raio mostra a incerteza.
+- Endereço sem número costuma voltar só com a rua, com raio maior.
 - Uma consulta por chamada. Ainda não processa planilhas.
 
 ## Licença e fontes

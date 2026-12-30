@@ -13,7 +13,7 @@ public sealed class ComparacaoComNodeTestes
     {
         var consultas = File.ReadLines(Path.Combine(AppContext.BaseDirectory, "referencia.jsonl"))
             .Select(l => JsonSerializer.Deserialize<Consulta>(l, JsonSerializerOptions.Web)!).ToList();
-        Assert.True(consultas.Count >= 300);
+        Assert.True(consultas.Count >= 314);
 
         using var motor = new MotorCandeia(IndiceHttp.CriarPadrao());
         var diferentes = new List<string>();

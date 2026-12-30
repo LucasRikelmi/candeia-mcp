@@ -7,7 +7,8 @@
 // índice de vias (chaves + fatia de cada via), resolve a via com o mesmo algoritmo do motor e baixa
 // só as fatias das vias candidatas (e do CEP informado, se couber). Funciona no navegador e no
 // Node >= 22 (fetch, DecompressionStream e crypto.subtle globais).
-import { geocodificar, _resolverVia } from "./geocodificar.js";
+import { ler, UF_POR_PREFIXO } from "./normalizar.js";
+import { geocodificar, _resolverVia, _viaCanonica, registrarContagem } from "./geocodificar.js";
 import { extrairEntidades } from "./extrair.js";
 import { construirBlockingIndex, construirIndiceCep, construirIndiceCepBairro } from "./indices.js";
 import { centroide } from "./posicionar.js";
@@ -18,11 +19,6 @@ const NAO_CARREGADA = Object.freeze([]);
 // CEP cujos pontos estão espalhados em mais fatias que isto não é baixado (CEP genérico).
 export const MAX_FATIAS_CEP = 3;
 
-const UF_POR_PREFIXO = {
-  11: "RO", 12: "AC", 13: "AM", 14: "RR", 15: "PA", 16: "AP", 17: "TO", 21: "MA", 22: "PI", 23: "CE",
-  24: "RN", 25: "PB", 26: "PE", 27: "AL", 28: "SE", 29: "BA", 31: "MG", 32: "ES", 33: "RJ", 35: "SP",
-  41: "PR", 42: "SC", 43: "RS", 50: "MS", 51: "MT", 52: "GO", 53: "DF",
-};
 
 export function criarGeocodificador({ base, fetch: _fetch = globalThis.fetch, verificarHash = true,
   maxMunicipios = 20 } = {}) {
@@ -57,7 +53,7 @@ export function criarGeocodificador({ base, fetch: _fetch = globalThis.fetch, ve
       return p;
     }
     const p = (async () => {
-      const m = (await obterManifesto()).municipios?.[cod];
+      const m = ler((await obterManifesto()).municipios || {}, cod);
       if (!m) throw new Error(`Candeia: município ${cod} não está no manifesto`);
       if (m.tipo === "vazio") return { cod, vazio: true };
       const uf = m.uf || UF_POR_PREFIXO[cod.slice(0, 2)];
@@ -81,6 +77,7 @@ export function criarGeocodificador({ base, fetch: _fetch = globalThis.fetch, ve
       const ruas = Object.create(null);
       const viasDaFatia = [];
       for (const k in indice.vias) { ruas[k] = NAO_CARREGADA; (viasDaFatia[indice.vias[k][0]] ??= []).push(k); }
+      registrarContagem(ruas, (k) => indice.vias[k][1]);
       const cepBairro = {};
       for (const c in indice.ceps) if (indice.ceps[c][0]) cepBairro[c] = indice.ceps[c][0];
       return {
@@ -113,17 +110,20 @@ export function criarGeocodificador({ base, fetch: _fetch = globalThis.fetch, ve
     if (est.unico) return geocodificar(consulta, { [est.cod]: est.ruas }, est.opts);
 
     // Fatiado: as vias que o motor pode escolher são as resolvidas a partir das mesmas variantes
-    // que ele tenta (via, via sem número, via estruturada, cruzamento), com o mesmo blocking.
+    // que ele tenta (via, via sem número, via estruturada, cruzamento, nome inteiro, rodovia), com o mesmo blocking.
     const q = extrairEntidades(endereco);
     const optsResolver = { blocking: { [est.cod]: est.blocking }, cache: est.cache };
     const fatias = new Set();
-    for (const v of [q.via, q.viaSemNumero, q.viaEstruturada, q.viaCruzamento]) {
+    for (const v of [q.via, q.viaSemNumero, q.viaEstruturada, q.viaCruzamento, q.viaInteira, q.viaRodovia, q.viaRodoviaSemNumero]) {
       if (!v) continue;
       const { viaKey } = est.ruas[v] ? { viaKey: v } : _resolverVia(v, est.ruas, est.cod, optsResolver);
       if (viaKey && est.indice.vias[viaKey]) fatias.add(est.indice.vias[viaKey][0]);
     }
-    // Leitura literal: só vale como chave exata, e o motor precisa dos pontos para conferir o tipo.
-    for (const l of q.literais) if (est.indice.vias[l.via]) fatias.add(est.indice.vias[l.via][0]);
+    // Leitura literal: vale como chave exata ou canônica, e o motor precisa dos pontos para conferir o tipo.
+    for (const l of q.literais) {
+      const k = est.ruas[l.via] ? l.via : _viaCanonica(est.ruas, l.via);
+      if (k) fatias.add(est.indice.vias[k][0]);
+    }
     await carregarFatias(est, fatias);
 
     // O motor só usa pontos do CEP fora da via escolhida em dois casos: via não encontrada (#17) e

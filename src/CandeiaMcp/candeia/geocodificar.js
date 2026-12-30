@@ -1,9 +1,10 @@
 // Portado do geo_core.js V2.2 do NEXO; mudanças do Candeia marcadas com "Candeia".
-import { normalizeBase, ABREV, TIPOS_VIA, TIPOS_RODOVIA, ehCodigoRodovia } from "./normalizar.js";
+import { normalizeBase, ABREV, TIPOS_VIA, TIPOS_RODOVIA, ehCodigoRodovia, ler, UF_POR_PREFIXO } from "./normalizar.js";
 import { extrairEntidades, _RE_QUADRA_EXT, _RE_LOTE_EXT, _extrairQLDeBairro } from "./extrair.js";
 import { viaSimilarity, bairroSimilarity } from "./similaridade.js";
 import { geomedoidComRaio, raioIncerteza, interpolarNumero, _haversine } from "./posicionar.js";
 import { confiancaDe } from "./calibracao.js";
+import { chaveGrafia, rotulosDeComplemento } from "./grafia.js";
 
 export const GATE_EXATO = 0.92; // via = "a mesma rua"
 export const GATE_FORTE = 0.85; // rua encontrada → amarelo
@@ -52,15 +53,22 @@ export function _canonVia(via) {
     .replace(/\b([a-z]{1,2})[ -](\d+)\b/g, "$1$2")
     .replace(/\b(\d+)[ -]([a-z])\b/g, "$1$2");
 }
+// Quantos pontos cada via tem, para o índice fatiado: lá a via ainda não baixada é uma lista vazia, e
+// desempatar por `length` escolheria outra via que não a escolhida com o dicionário inteiro.
+const _contagens = new WeakMap(); // ruas → (chave → nº de entradas)
+export function registrarContagem(ruas, contar) { _contagens.set(ruas, contar); }
+function _contador(ruas) { return _contagens.get(ruas) || ((k) => ruas[k].length); }
+
 const _mapasCanon = new WeakMap(); // ruas → Map(canônica → chave com mais entradas)
 export function _viaCanonica(ruas, via) {
   if (!via) return null;
   let mapa = _mapasCanon.get(ruas);
   if (!mapa) {
     mapa = new Map();
+    const n = _contador(ruas);
     for (const k in ruas) {
       const c = _canonVia(k), a = mapa.get(c);
-      if (!a || ruas[k].length > ruas[a].length) mapa.set(c, k);
+      if (!a || n(k) > n(a)) mapa.set(c, k);
     }
     _mapasCanon.set(ruas, mapa);
   }
@@ -74,13 +82,35 @@ export function _viaCanonica(ruas, via) {
   return alt ? mapa.get(_canonVia(alt)) || null : null;
 }
 
+// Candeia — mesma via escrita com outra grafia (ver grafia.js). Nota abaixo de 1 de propósito: conta
+// como via exata para a cor, mas perde para uma leitura literal que exista no índice.
+export const SCORE_GRAFIA = 0.98;
+const _mapasGrafia = new WeakMap(); // ruas → Map(chave de grafia → chave com mais entradas)
+export function _viaPorGrafia(ruas, via) {
+  let mapa = _mapasGrafia.get(ruas);
+  if (!mapa) {
+    mapa = new Map();
+    const n = _contador(ruas);
+    for (const k in ruas) {
+      const c = _canonVia(chaveGrafia(k)), a = mapa.get(c);
+      if (!a || n(k) > n(a)) mapa.set(c, k);
+    }
+    _mapasGrafia.set(ruas, mapa);
+  }
+  const hit = mapa.get(_canonVia(chaveGrafia(via)));
+  if (hit && !ruas[hit]) { _mapasGrafia.delete(ruas); return _viaPorGrafia(ruas, via); } // índice mudou
+  return hit || null;
+}
+
 export const _RE_SN_FINAL = /(?:^|[\s,])(?:s\s*\/\s*n[º°o]?|sn|sem\s+n[uú]mero)\s*$/i;
 
 export function _resolverVia(viaAlvo, ruas, codMunicipio, opts) {
   if (!viaAlvo) return { viaKey: null, viaScore: 0 };
-  if (ruas[viaAlvo]) return { viaKey: viaAlvo, viaScore: 1 };
+  if (ler(ruas, viaAlvo)) return { viaKey: viaAlvo, viaScore: 1 };
   const canonica = _viaCanonica(ruas, viaAlvo);
   if (canonica) return { viaKey: canonica, viaScore: 1 };
+  const porGrafia = _viaPorGrafia(ruas, viaAlvo);
+  if (porGrafia) return { viaKey: porGrafia, viaScore: SCORE_GRAFIA };
 
   const cache = opts.cache || null;
   const ck    = String(codMunicipio) + "|" + viaAlvo;
@@ -95,7 +125,7 @@ export function _resolverVia(viaAlvo, ruas, codMunicipio, opts) {
     for (const tok of viaAlvo.split(" ")) {
       // #11 — Consulta usa mesma exclusão de TIPOS_VIA/TIPOS_RODOVIA do índice
       if (!TIPOS_VIA.has(tok) && !TIPOS_RODOVIA.has(tok)) {
-        const lst = bl[tok];
+        const lst = ler(bl, tok);
         if (lst) for (const v of lst) set.add(v);
       }
     }
@@ -120,6 +150,10 @@ export function _resolverVia(viaAlvo, ruas, codMunicipio, opts) {
   return resultado;
 }
 
+// Chave do índice igual à via, a menos de zero à esquerda, espaço e romano. Sem aproximação.
+function _viaExata(ruas, via) { return ler(ruas, via) ? via : _viaCanonica(ruas, via); }
+const _numeros = (via) => (via.match(/\d+/g) || []).map(Number).join(" ");
+
 // Candeia — escolhe a leitura literal da consulta (q.literais), se alguma valer mais que a via já
 // resolvida. Uma leitura vale quando o nome é chave do índice e, se separou um tipo, a via tem
 // pontos desse tipo (tipo de TIPOS_VIA vale mesmo sem ponto: quem digita troca "Rua" por "Avenida").
@@ -143,7 +177,7 @@ export function _escolherLiteral(q, ruas, viaKey, viaScore, cepNorm) {
   };
   let melhor = null;
   for (const c0 of q.literais) {
-    let c = c0, lista = ruas[c.via];
+    let c = c0, lista = ler(ruas, c.via);
     if (!lista) {
       const h = _viaCanonica(ruas, c.via);
       if (h) { c = { ...c0, via: h }; lista = ruas[h]; }
@@ -187,7 +221,7 @@ function _geocodificar(consulta, indiceMunicipios, opts) {
     candidatosNaRua: 0, _q: null,
   });
 
-  const ruas = codMunicipio ? indiceMunicipios[String(codMunicipio)] : null;
+  const ruas = codMunicipio ? ler(indiceMunicipios, String(codMunicipio)) : null;
   if (!ruas) return falha("vermelho", "Município não indexado");
 
   const q = extrairEntidades(enderecoCru);
@@ -197,6 +231,48 @@ function _geocodificar(consulta, indiceMunicipios, opts) {
 
   // --- Resolução da via: O(1) exato → fuzzy com blocking + cache ---
   let { viaKey, viaScore } = _resolverVia(q.via, ruas, codMunicipio, opts);
+
+  // Candeia — "BR 060": procura o código inteiro. Se a rodovia não está no índice, o número sozinho não
+  // vale como nome de rua (BR e siglas da própria UF); outra sigla pode ser só abreviação ("AL 12").
+  if (q.viaRodovia) {
+    let inteira = _viaExata(ruas, q.viaRodovia);
+    const semNumero = !inteira && q.viaRodoviaSemNumero ? _viaExata(ruas, q.viaRodoviaSemNumero) : null;
+    if (!inteira && !semNumero) { // "br 153 ou bandeirante"
+      const { viaKey: k } = _resolverVia(q.viaRodovia, ruas, codMunicipio, opts);
+      if (k && _canonVia(k).startsWith(_canonVia(q.viaRodovia) + " ")) inteira = k;
+    }
+    if (inteira || semNumero) {
+      viaKey = inteira || semNumero;
+      viaScore = 1;
+      q.via = inteira ? q.viaRodovia : q.viaRodoviaSemNumero;
+      if (semNumero) q.numero = q.numeroSemVirgula;
+      q.viaSemNumero = q.viaEstruturada = q.viaInteira = null;
+    } else if (q.tipo === "br" || q.tipo === UF_POR_PREFIXO[String(codMunicipio).slice(0, 2)]?.toLowerCase()) {
+      viaKey = null;
+      viaScore = 0;
+      q.via = q.viaRodovia;
+      q.viaSemNumero = q.viaInteira = null;
+    }
+  }
+
+  // Candeia — o complemento cortado pode ser parte do nome (ver viaInteira em extrair.js). Fica com o
+  // nome inteiro quando ele casa com uma via que tem os mesmos números e rótulos, e ou casa melhor ou
+  // traz número que a via cortada perdeu.
+  if (q.viaInteira) {
+    const alt = _resolverVia(q.viaInteira, ruas, codMunicipio, opts);
+    const nums = _numeros(q.viaInteira);
+    if (alt.viaKey && alt.viaKey !== viaKey && alt.viaScore >= GATE_FORTE && _numeros(alt.viaKey) === nums &&
+        rotulosDeComplemento(alt.viaKey) === rotulosDeComplemento(q.viaInteira) &&
+        (alt.viaScore > viaScore || (alt.viaScore >= GATE_EXATO && nums !== _numeros(q.via)))) {
+      viaKey = alt.viaKey;
+      viaScore = alt.viaScore;
+      q.via = q.viaInteira;
+      q.quadra = q._pos.quadra;
+      q.lote = q._pos.lote;
+      q.numero = q._pos.numero;
+      q.viaSemNumero = null;
+    }
+  }
 
   // Candeia — leitura literal (ver _literais em extrair.js). Entra quando a via extraída não casou
   // exato, ou quando casou mas a leitura literal explica o texto inteiro como "tipo + nome" de uma
@@ -210,7 +286,7 @@ function _geocodificar(consulta, indiceMunicipios, opts) {
     q.quadra = q._pos.quadra;
     q.lote = q._pos.lote;
     q.numero = q._pos.numero;
-    q.km = null;
+    if (/\bkm\b/.test(lit.via)) q.km = null; // "RODOVIA KM 44": o km é o nome da via
     q.viaSemNumero = q.viaEstruturada = null;
   }
   if (!q.via) return falha("vermelho", "Via não extraída da consulta");
@@ -271,7 +347,7 @@ function _geocodificar(consulta, indiceMunicipios, opts) {
   // Candeia — via estruturada (DF, conjuntos): "QNN 25 CJ B CASA 47" → "qnn 25 conjunto b",
   // "SQS 308 BL C" → "sqs 308 bloco c", "QUADRA 37" → "quadra 37". Só quando a via extraída não
   // é uma chave do índice e a estruturada é (o fuzzy acha "sqs 308" para "sqs 308 c 101").
-  if (q.viaEstruturada && viaScore < 1 && ruas[q.viaEstruturada]) {
+  if (q.viaEstruturada && viaScore < 1 && ler(ruas, q.viaEstruturada)) {
     viaKey = q.viaEstruturada;
     viaScore = 1;
     q.via = q.viaEstruturada;
@@ -556,7 +632,11 @@ function _geocodificar(consulta, indiceMunicipios, opts) {
       metodo = "interpolacao";
       motivo = `Número interpolado entre ${interp.vizinhos[0]} e ${interp.vizinhos[1]}`;
     } else {
-      ({ coord, raio } = geomedoidComRaio(pool, bairroNorm, q.quadra, ehRodovia, q.numero, snExplicito));
+      // Candeia — o km só aproxima o ponto do trecho; nunca confirma porta: o número gravado no CNEFE
+      // em rodovia ora é km, ora é porta, e não dá para saber qual. Por isso o raio é o da via toda.
+      const usaKm = ehRodovia && q.km != null && !Number(q.numero);
+      ({ coord, raio } = geomedoidComRaio(pool, bairroNorm, q.quadra, ehRodovia, usaKm ? String(Math.round(q.km)) : q.numero, snExplicito));
+      if (usaKm && coord) raio = raioIncerteza(coord, pool);
     }
     if (!coord) { coord = { lat: m.c.la ?? m.c.lat, lon: m.c.lo ?? m.c.lon }; raio = null; }
     if (status === "amarelo" && raio != null && raio > RAIO_AMARELO_MAX) {
