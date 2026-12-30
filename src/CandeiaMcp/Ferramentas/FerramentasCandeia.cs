@@ -13,7 +13,7 @@ public sealed record ResultadoBusca(int Total, IReadOnlyList<MunicipioEncontrado
 public sealed record Confianca(double Ate100Metros, double Acima1Km, int RespostasNoBenchmark, string ComoFoiMedido);
 public sealed record ResultadoEndereco(
     string Municipio, string Cor, string Metodo, string Precisao, double? Latitude, double? Longitude,
-    double? RaioMetros, Confianca? Confianca, string? ViaEncontrada, string? Motivo, string? Aviso, string Fonte);
+    double? RaioMetros, Confianca? Confianca, string? ViaEncontrada, string? BairroEncontrado, string? Km, string? Motivo, string? Aviso, string Fonte);
 
 public sealed record ResultadoResumo(
     string Municipio, string CodigoIbge, long Populacao2022, double AreaKm2, long Enderecos, long EnderecosSemNumero,
@@ -28,7 +28,10 @@ public sealed class FerramentasCandeia(MotorCandeia motor, BaseMunicipal dados)
         "IBGE, CNEFE, Censo Demográfico 2022. Índice: Candeia (https://github.com/LucasRikelmi/candeia), CC BY 4.0.";
     // Sem isto, o modelo apresenta a fração como acerto em relação ao local real.
     private const string ComoFoiMedido =
-        "Fração das respostas do benchmark com a mesma cor e faixa de raio. O benchmark é sintético e compara com o próprio CNEFE, não com pontos conferidos em campo.";
+        "Fração das respostas do benchmark com a mesma cor e faixa de raio. O benchmark é sintético e compara com o próprio CNEFE, não com pontos conferidos em campo. Contra coordenadas de outras fontes, de 40% a 93% dos pontos ficaram a até 100 m, conforme a base.";
+    // Medido no candeia 1.3.0 (notas da versão), em amostra de desenvolvimento.
+    private const string LimiteDoRaio =
+        "O raio é estimativa, não garantia: em teste com coordenadas de outras fontes, só de 28% a 43% dos erros couberam nele.";
     private const string FonteResumo = "IBGE, CNEFE e Censo Demográfico 2022.";
 
     [McpServerTool(Name = "buscar_municipio", ReadOnly = true, Idempotent = true, OpenWorld = false, UseStructuredContent = true)]
@@ -49,9 +52,9 @@ public sealed class FerramentasCandeia(MotorCandeia motor, BaseMunicipal dados)
     }
 
     [McpServerTool(Name = "geocodificar_endereco", ReadOnly = true, Idempotent = true, OpenWorld = true, UseStructuredContent = true)]
-    [Description("Converte um endereço brasileiro em coordenada usando o CNEFE 2022, com raio de erro em metros. Entende quadra e lote. Informe sempre o raio e o aviso ao usuário e nunca invente coordenada quando o resultado for impreciso.")]
+    [Description("Converte um endereço brasileiro em coordenada usando o CNEFE 2022, com raio de erro estimado em metros. O raio não é garantia, e raio 0 não é erro zero. Entende quadra e lote. Informe sempre o raio e o aviso ao usuário, compare o bairro encontrado com o pedido e nunca invente coordenada quando o resultado for impreciso.")]
     public async Task<ResultadoEndereco> GeocodificarEndereco(
-        [Description("Logradouro com número, ou quadra e lote. Sem cidade. Ex.: \"Rua 8, Qd 21 Lt 4\".")] string endereco,
+        [Description("Logradouro com número, ou quadra e lote. Sem cidade. Separe o número da rua com vírgula: em \"Rua X, 20\" o 20 é o número; em \"Rua X Casa 20\", é o da casa. Em rodovia, escreva a palavra: \"Rodovia BR 060 KM 19\". Ex.: \"Rua 8, Qd 21 Lt 4\".")] string endereco,
         [Description("Código IBGE de 7 dígitos, ou nome com UF. Ex.: \"5208707\" ou \"Goiânia GO\".")] string municipio,
         [Description("Bairro, se souber. Ajuda a separar ruas com o mesmo nome.")] string? bairro = null,
         [Description("CEP, se souber.")] string? cep = null,
@@ -75,12 +78,13 @@ public sealed class FerramentasCandeia(MotorCandeia motor, BaseMunicipal dados)
         // apresentar como se fosse o endereço.
         if (metodo != "falha" && r.TryGetProperty("coord", out var coord) && coord.ValueKind == JsonValueKind.Object)
             (lat, lon) = (Numero(coord, "lat"), Numero(coord, "lon"));
+        var km = Texto(r, "km");
         Confianca? confianca = null;
         if (r.TryGetProperty("confianca", out var c) && c.ValueKind == JsonValueKind.Object)
             confianca = new(c.GetProperty("ate100m").GetDouble(), c.GetProperty("acima1km").GetDouble(), c.GetProperty("amostra").GetInt32(), ComoFoiMedido);
 
         return new ResultadoEndereco($"{m.Nome} ({m.Uf})", cor, metodo, Precisao(metodo), lat, lon, raio, confianca,
-            Texto(r, "viaKey"), Texto(r, "motivo"), Aviso(metodo, raio), FonteIndice);
+            Texto(r, "viaKey"), Texto(r, "bairroIndexado"), km, Texto(r, "motivo"), Aviso(metodo, raio, km), FonteIndice);
     }
 
     [McpServerTool(Name = "resumir_cnefe", ReadOnly = true, Idempotent = true, OpenWorld = false, UseStructuredContent = true)]
@@ -113,8 +117,8 @@ public sealed class FerramentasCandeia(MotorCandeia motor, BaseMunicipal dados)
     private static string Precisao(string metodo) => metodo switch
     {
         "numero" => "Número de porta encontrado",
-        "quadra_lote" => "Quadra e lote encontrados",
-        "lote" => "Lote encontrado",
+        "quadra_lote" => "Quadra e lote (ou casa) encontrados",
+        "lote" => "Lote ou casa encontrado, sem confirmar a quadra",
         "quadra" => "Quadra encontrada, sem o lote exato",
         "interpolacao" => "Número estimado entre vizinhos",
         "eixo" => "Só a rua foi encontrada",
@@ -124,14 +128,19 @@ public sealed class FerramentasCandeia(MotorCandeia motor, BaseMunicipal dados)
         _ => metodo,
     };
 
-    private static string? Aviso(string metodo, double? raio) => metodo switch
+    private static string Aviso(string metodo, double? raio, string? km)
     {
-        "falha" => "Endereço não encontrado. Nenhuma coordenada foi devolvida. Não estime uma.",
-        _ when raio is null => "Sem estimativa de erro para este ponto.",
-        _ when raio > 1000 => "Margem de erro acima de 1 km. Não use como localização do endereço.",
-        _ when raio > 100 => "Localização aproximada. Confira antes de usar.",
-        _ => null,
-    };
+        if (metodo == "falha") return "Endereço não encontrado. Nenhuma coordenada foi devolvida. Não estime uma.";
+        var partes = new List<string>();
+        // O índice não diz se o número gravado em rodovia é km ou porta, então o km nunca confirma o ponto.
+        if (km is not null && metodo != "numero")
+            partes.Add($"O km {km} não foi localizado. O ponto é só da via; confira se a via encontrada é a rodovia pedida.");
+        if (raio is null) partes.Add("Sem estimativa de erro para este ponto.");
+        else if (raio > 1000) partes.Add("Margem de erro acima de 1 km. Não use como localização do endereço.");
+        else if (raio > 100) partes.Add("Localização aproximada. Confira antes de usar.");
+        if (raio is not null) partes.Add(LimiteDoRaio);
+        return string.Join(" ", partes);
+    }
 
     private static string? Texto(JsonElement e, string nome) =>
         e.TryGetProperty(nome, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;

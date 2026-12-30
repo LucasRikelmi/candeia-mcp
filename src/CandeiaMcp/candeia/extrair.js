@@ -1,5 +1,6 @@
 // Portado do geo_core.js V2.2 do NEXO; mudanças do Candeia marcadas com "Candeia".
 import { normalizeBase, normNum, ABREV, normalizarPrefixoRodovia, TIPOS_VIA, ehCodigoRodovia, RUIDO_COMPLEMENTO, RE_COMPL_GLUED, _RE_COM_CRUZAMENTO, extensoParaNumeral } from "./normalizar.js";
+import { separarComplemento, removerComplemento } from "./grafia.js";
 
 // ----------------------------------------------------------------------
 // 2) EXTRAÇÃO DE ENTIDADES — LADO RUNTIME (endereço digitado, "sujo")
@@ -19,6 +20,10 @@ export const _RE_LOTE_CLEAN   = /\b(?:lote\s*|lt\s*|l\s+)0*[0-9]+[a-z]?(?:-[0-9]
 // Cobre "km 5", "km 5,5", o caso já truncado "km 5" (vírgula virou espaço)
 // e "km-5"/"km -5" (hífen entre "km" e o número, ex.: "RODOVIA GO-040 KM-28").
 export const _RE_KM_CLEAN = /\bkm\.?[\s-]*[0-9]+(?:[.,\s][0-9]+)?\b/gi;
+
+// Candeia — marco quilométrico no texto cru: "KM 25,5", "KM. 09", "KM, 09", "KM-28", "KM02". A vírgula
+// colada em 1 a 3 dígitos é decimal; "KM 21, 159" (com espaço) separa o número de porta.
+const _RE_KM_CRU = /\bkm[.,\s-]*(\d+)(?:[.,](\d{1,3})(?!\d))?/i;
 
 // Helper interno: extrai via normalizada de um bloco de texto já normalizado.
 export function _extrairViaDeBloco(bloco) {
@@ -57,7 +62,13 @@ export function _extrairQLDeBairro(bairroNorm) {
 
 // Captura {tipo, via, quadra, lote, numero, km} de uma string de endereço livre.
 export function extrairEntidades(enderecoCru) {
-  const cru = String(enderecoCru || "");
+  // Candeia — o km é marco da rodovia, não número de porta. Sai do texto antes de tudo: a vírgula de
+  // "KM 25,5" era lida como a que antecede o número (porta "5"), e a de "BR 364, KM 76, 28271"
+  // escondia o número de porta de verdade. `original` fica para as leituras literais ("RODOVIA KM 44").
+  const original = String(enderecoCru || "").replace(_RE_KM_CRU, (t, i, d) => (d ? t.slice(0, -d.length - 1) + "." + d : t));
+  let km = null;
+  const cru = original.replace(_RE_KM_CRU, (_, i, d) => { km = d ? `${i}.${d}` : i; return " "; })
+    .replace(/,(?=\s*,)/g, " ");
 
   // 1) Número da porta — posição canônica: primeiro token após a 1ª vírgula
   let numero = null;
@@ -67,25 +78,16 @@ export function extrairEntidades(enderecoCru) {
     // Candeia — "125A"/"125-B" valem como 125 (o índice guarda só o número) e o CNEFE tem números
     // de porta com mais de 5 dígitos (medidor, matrícula), que antes eram ignorados.
     const mPos = pos.match(/^(\d{1,9})(?:-?[a-z])?$/i);
-    if (mPos) numero = mPos[1].replace(/^0+/, "") || "0";
+    // "MA-020, 01 KM": o que vem antes de "KM" é distância, não porta.
+    if (mPos && !/^\s*\d+\s*km\b/i.test(cru.slice(idxVirg + 1))) numero = mPos[1].replace(/^0+/, "") || "0";
   }
-  const numeroPos = numero;
 
-  // 1b) Km — endereço rural sem numeração urbana (ex.: "BR 153, KM 540, s/n",
-  // "RODOVIA GO-222 KM 5,5"). Extraído do texto CRU (antes de normalizeBase,
-  // que substituiria a vírgula decimal de "5,5" por espaço e destruiria o
-  // valor). Convenção observada no CNEFE para rodovias: o Km costuma ser
-  // gravado no próprio campo de número de porta — por isso vira fallback de
-  // `numero` logo abaixo, reaproveitando o desempate por número (peso 5 em
-  // geocodificar()) sem precisar de um critério novo no motor de pontuação.
-  let km = null;
-  const mKm = cru.match(/\bkm\.?[\s-]*(\d+(?:[.,]\d+)?)/i);
-  if (mKm) km = mKm[1].replace(",", ".");
+  const numeroPos = numero;
 
   // 2) Base = parte pré-vírgula (ou string inteira se não houver vírgula)
   let base = normalizeBase(idxVirg >= 0 ? cru.slice(0, idxVirg) : cru);
   for (const [re, rep] of ABREV) base = base.replace(re, rep);
-  base = normalizarPrefixoRodovia(base);
+  base = separarComplemento(normalizarPrefixoRodovia(base));
   // #16 — Guarda o bloco do cruzamento (ao invés de só descartar) para servir
   // de via alternativa em geocodificar() quando a via principal não bate em
   // nada no índice — ver extração de viaCruzamento mais abaixo. "c/" não
@@ -129,7 +131,7 @@ export function extrairEntidades(enderecoCru) {
   // 3) Quadra e lote — de qualquer ponto da string
   let full = normalizeBase(cru);
   for (const [re, rep] of ABREV) full = full.replace(re, rep);
-  full = normalizarPrefixoRodovia(full);
+  full = separarComplemento(normalizarPrefixoRodovia(full));
 
   let quadra = null;
   full.replace(_RE_QUADRA_EXT, (_, n) => { if (quadra == null) quadra = normNum(n); });
@@ -153,13 +155,6 @@ export function extrairEntidades(enderecoCru) {
     }
   }
 
-  // Km como fallback de número — só quando não havia número real, nunca
-  // sobrescreve endereço urbano legítimo (ex.: "Rua X, 45" mantém 45).
-  if (numero == null && km != null) {
-    const kmInt = Math.round(parseFloat(km));
-    if (!isNaN(kmInt)) numero = String(kmInt);
-  }
-
   // 4) Extrai tokens da via a partir da base pré-vírgula
   let { tipo, tokens } = _extrairViaDeBloco(base);
 
@@ -175,7 +170,7 @@ export function extrairEntidades(enderecoCru) {
 
   // Candeia — "esquina" logo depois do tipo é localidade ("Estrada Esquina Borges"), não ruído.
   const nomeComEsquina = tipo != null && tokens[0] === "esquina";
-  const via0 = tokens
+  const via0 = removerComplemento(tokens)
     .filter((tok) => (nomeComEsquina && tok === "esquina") || (!RUIDO_COMPLEMENTO.has(tok) && !RE_COMPL_GLUED.test(tok)))
     .join(" ")
     .trim();
@@ -187,7 +182,7 @@ export function extrairEntidades(enderecoCru) {
   let viaCruzamento = null;
   if (blocoCruzamento) {
     const alt = _extrairViaDeBloco(blocoCruzamento);
-    const viaCruzamento0 = alt.tokens
+    const viaCruzamento0 = removerComplemento(alt.tokens)
       .filter((tok) => !RUIDO_COMPLEMENTO.has(tok) && !RE_COMPL_GLUED.test(tok))
       .join(" ")
       .trim();
@@ -215,7 +210,7 @@ export function extrairEntidades(enderecoCru) {
 
   return { tipo, via, viaCruzamento, quadra, lote, numero, km, viaSemNumero, numeroSemVirgula,
     viaEstruturada: viaEstruturada && viaEstruturada !== via ? viaEstruturada : null,
-    literais: _literais(cru, idxVirg), _pos: _depoisDaVirgula(cru, idxVirg, numeroPos) };
+    literais: _literais(original, original.indexOf(",")), _pos: _depoisDaVirgula(cru, idxVirg, numeroPos) };
 }
 
 // Candeia — leituras LITERAIS do trecho antes da vírgula, para quando a limpeza acima desmonta um
