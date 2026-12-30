@@ -23,15 +23,33 @@ public sealed class CasosEscritosAMaoTestes : IDisposable
     private Task<ResultadoEndereco> Consultar(string endereco, string municipio = IndiceFalso.Codigo) =>
         _ferramentas.GeocodificarEndereco(endereco, municipio, ct: TestContext.Current.CancellationToken);
 
-    [Fact]
-    public async Task KmDeRodoviaNaoViraNumeroDePorta()
+    [Theory]
+    [InlineData("Rodovia BR 153 KM 540")]
+    [InlineData("BR 153 KM 540")]
+    public async Task KmDeRodoviaNaoViraNumeroDePorta(string endereco)
     {
-        var r = await Consultar("Rodovia BR 153 KM 540");
+        var r = await Consultar(endereco);
+        Assert.Equal("br 153", r.ViaEncontrada);
         Assert.Equal("eixo", r.Metodo);
         Assert.NotEqual("verde", r.Cor);
         Assert.Equal("540", r.Km);
         Assert.True(r.RaioMetros > 1000, $"raio {r.RaioMetros}");
         Assert.Contains("km 540 não foi localizado", r.Aviso);
+    }
+
+    [Fact]
+    public async Task RodoviaForaDoIndiceNaoViraRuaDeMesmoNumero()
+    {
+        var r = await Consultar("BR 070 KM 5");
+        Assert.Equal("falha", r.Metodo);
+        Assert.Null(r.Latitude);
+    }
+
+    [Fact]
+    public async Task QuadraNoNomeDaViaNaoECortada()
+    {
+        var r = await Consultar("Rua 26QD 133");
+        Assert.Equal("26 qd 133", r.ViaEncontrada);
     }
 
     [Fact]

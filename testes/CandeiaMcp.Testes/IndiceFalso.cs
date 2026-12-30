@@ -36,6 +36,12 @@ public sealed class IndiceFalso : HttpMessageHandler
             ["ruy barbosa"] = Rua("rua", -16.750, "100", "200"),
             // 540 existe como número gravado, a ~20 km dos demais: era a armadilha do km lido como porta.
             ["br 153"] = [.. Rua("rodovia", -16.800, "10", "20", "30", "40"), .. Rua("rodovia", -17.000, "540")],
+            // Ruas com o número de uma rodovia: a BR 153 está no índice, a BR 070 não.
+            ["153"] = Rua("rua", -16.850, "10", "20", "30"),
+            ["70"] = Rua("rua", -16.900, "10", "20", "30"),
+            // Em Palmas e Brasília, a quadra faz parte do nome da via.
+            ["26 qd 133"] = Rua("rua", -16.950, "10", "20", "30"),
+            ["26"] = Rua("rua", -16.980, "10", "20", "30", "40", "50"),
         };
         var cidade = Publicar(Arquivo, vias);
 

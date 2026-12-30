@@ -54,7 +54,7 @@ public sealed class FerramentasCandeia(MotorCandeia motor, BaseMunicipal dados)
     [McpServerTool(Name = "geocodificar_endereco", ReadOnly = true, Idempotent = true, OpenWorld = true, UseStructuredContent = true)]
     [Description("Converte um endereço brasileiro em coordenada usando o CNEFE 2022, com raio de erro estimado em metros. O raio não é garantia, e raio 0 não é erro zero. Entende quadra e lote. Informe sempre o raio e o aviso ao usuário, compare o bairro encontrado com o pedido e nunca invente coordenada quando o resultado for impreciso.")]
     public async Task<ResultadoEndereco> GeocodificarEndereco(
-        [Description("Logradouro com número, ou quadra e lote. Sem cidade. Separe o número da rua com vírgula: em \"Rua X, 20\" o 20 é o número; em \"Rua X Casa 20\", é o da casa. Em rodovia, escreva a palavra: \"Rodovia BR 060 KM 19\". Ex.: \"Rua 8, Qd 21 Lt 4\".")] string endereco,
+        [Description("Logradouro com número, ou quadra e lote. Sem cidade. Separe o número da rua com vírgula: em \"Rua X, 20\" o 20 é o número; em \"Rua X Casa 20\", é o da casa. Ex.: \"Rua 8, Qd 21 Lt 4\".")] string endereco,
         [Description("Código IBGE de 7 dígitos, ou nome com UF. Ex.: \"5208707\" ou \"Goiânia GO\".")] string municipio,
         [Description("Bairro, se souber. Ajuda a separar ruas com o mesmo nome.")] string? bairro = null,
         [Description("CEP, se souber.")] string? cep = null,
