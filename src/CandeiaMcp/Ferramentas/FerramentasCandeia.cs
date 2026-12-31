@@ -10,7 +10,7 @@ namespace CandeiaMcp.Ferramentas;
 public sealed record MunicipioEncontrado(string CodigoIbge, string Nome, string Uf, long Populacao2022);
 public sealed record ResultadoBusca(int Total, IReadOnlyList<MunicipioEncontrado> Municipios, string? Aviso);
 
-public sealed record Confianca(double Ate100Metros, double Acima1Km, int RespostasNoBenchmark, string ComoFoiMedido);
+public sealed record Confianca(double Ate100Metros, double Acima1Km, int EnderecosNaAmostra, string ComoFoiMedido);
 public sealed record ResultadoEndereco(
     string Municipio, string Cor, string Metodo, string Precisao, double? Latitude, double? Longitude,
     double? RaioMetros, Confianca? Confianca, string? ViaEncontrada, string? BairroEncontrado, string? Km, string? Motivo, string? Aviso, string Fonte);
@@ -26,12 +26,16 @@ public sealed class FerramentasCandeia(MotorCandeia motor, BaseMunicipal dados)
     private const int MaxResultados = 20;
     private const string FonteIndice =
         "IBGE, CNEFE, Censo Demográfico 2022. Índice: Candeia (https://github.com/LucasRikelmi/candeia), CC BY 4.0.";
-    // Sem isto, o modelo apresenta a fração como acerto em relação ao local real.
-    private const string ComoFoiMedido =
-        "Fração das respostas do benchmark com a mesma cor e faixa de raio. O benchmark é sintético e compara com o próprio CNEFE, não com pontos conferidos em campo. Contra coordenadas de outras fontes, de 40% a 93% dos pontos ficaram a até 100 m, conforme a base.";
-    // Medido no candeia 1.3.0 (notas da versão), em amostra de desenvolvimento.
+    // Sem isto, o modelo apresenta a fração como acerto garantido no endereço pedido.
+    private const string MedidoForaDoCnefe =
+        "Fração das respostas com a mesma cor e faixa de raio, comparadas com coordenadas de fora do CNEFE: postos (ANP), locais de votação (TSE) e imóveis de Belo Horizonte. Não são pontos conferidos em campo, e moradia só está representada por Belo Horizonte.";
+    private const string MedidoNoCnefe =
+        "Fração das respostas com a mesma cor e faixa de raio, em benchmark sintético que compara com o próprio CNEFE, não com pontos conferidos em campo. É otimista. Quadra e lote ainda não têm medição independente.";
+    // Medido no candeia 1.3.2 (README do candeia, "Medição com coordenadas de fora do CNEFE").
     private const string LimiteDoRaio =
-        "O raio é estimativa, não garantia: em teste com coordenadas de outras fontes, só de 28% a 43% dos erros couberam nele.";
+        "O raio é estimativa, não garantia: foi ajustado para cobrir cerca de 80% dos erros medidos com coordenadas de outras fontes, então cerca de 1 em cada 5 fica fora.";
+    private const string LimiteDoRaioSemMedicao =
+        "O raio é estimativa, não garantia: para quadra e lote, ele não foi medido com coordenadas de outras fontes.";
     private const string FonteResumo = "IBGE, CNEFE e Censo Demográfico 2022.";
 
     [McpServerTool(Name = "buscar_municipio", ReadOnly = true, Idempotent = true, OpenWorld = false, UseStructuredContent = true)]
@@ -52,9 +56,9 @@ public sealed class FerramentasCandeia(MotorCandeia motor, BaseMunicipal dados)
     }
 
     [McpServerTool(Name = "geocodificar_endereco", ReadOnly = true, Idempotent = true, OpenWorld = true, UseStructuredContent = true)]
-    [Description("Converte um endereço brasileiro em coordenada usando o CNEFE 2022, com raio de erro estimado em metros. O raio não é garantia, e raio 0 não é erro zero. Entende quadra e lote. Informe sempre o raio e o aviso ao usuário, compare o bairro encontrado com o pedido e nunca invente coordenada quando o resultado for impreciso.")]
+    [Description("Converte um endereço brasileiro em coordenada usando o CNEFE 2022, com raio de erro estimado em metros. O raio não é garantia. Entende quadra e lote. Informe sempre o raio e o aviso ao usuário, compare o bairro encontrado com o pedido e nunca invente coordenada quando o resultado for impreciso.")]
     public async Task<ResultadoEndereco> GeocodificarEndereco(
-        [Description("Logradouro com número, ou quadra e lote. Sem cidade. Separe o número da rua com vírgula: em \"Rua X, 20\" o 20 é o número; em \"Rua X Casa 20\", é o da casa. Ex.: \"Rua 8, Qd 21 Lt 4\".")] string endereco,
+        [Description("Logradouro com número, ou quadra e lote. Sem cidade. Separe o número da rua com vírgula: em \"Rua X, 20\" o 20 é o número; em \"Rua X Casa 20\", é o da casa, que não localiza o ponto. Ex.: \"Rua 8, Qd 21 Lt 4\".")] string endereco,
         [Description("Código IBGE de 7 dígitos, ou nome com UF. Ex.: \"5208707\" ou \"Goiânia GO\".")] string municipio,
         [Description("Bairro, se souber. Ajuda a separar ruas com o mesmo nome.")] string? bairro = null,
         [Description("CEP, se souber.")] string? cep = null,
@@ -80,11 +84,16 @@ public sealed class FerramentasCandeia(MotorCandeia motor, BaseMunicipal dados)
             (lat, lon) = (Numero(coord, "lat"), Numero(coord, "lon"));
         var km = Texto(r, "km");
         Confianca? confianca = null;
+        var medidoNoCnefe = false;
         if (r.TryGetProperty("confianca", out var c) && c.ValueKind == JsonValueKind.Object)
-            confianca = new(c.GetProperty("ate100m").GetDouble(), c.GetProperty("acima1km").GetDouble(), c.GetProperty("amostra").GetInt32(), ComoFoiMedido);
+        {
+            medidoNoCnefe = Texto(c, "fonte") == "cnefe";
+            confianca = new(c.GetProperty("ate100m").GetDouble(), c.GetProperty("acima1km").GetDouble(),
+                c.GetProperty("amostra").GetInt32(), medidoNoCnefe ? MedidoNoCnefe : MedidoForaDoCnefe);
+        }
 
         return new ResultadoEndereco($"{m.Nome} ({m.Uf})", cor, metodo, Precisao(metodo), lat, lon, raio, confianca,
-            Texto(r, "viaKey"), Texto(r, "bairroIndexado"), km, Texto(r, "motivo"), Aviso(metodo, raio, km), FonteIndice);
+            Texto(r, "viaKey"), Texto(r, "bairroIndexado"), km, Texto(r, "motivo"), Aviso(metodo, raio, km, medidoNoCnefe), FonteIndice);
     }
 
     [McpServerTool(Name = "resumir_cnefe", ReadOnly = true, Idempotent = true, OpenWorld = false, UseStructuredContent = true)]
@@ -117,8 +126,8 @@ public sealed class FerramentasCandeia(MotorCandeia motor, BaseMunicipal dados)
     private static string Precisao(string metodo) => metodo switch
     {
         "numero" => "Número de porta encontrado",
-        "quadra_lote" => "Quadra e lote (ou casa) encontrados",
-        "lote" => "Lote ou casa encontrado, sem confirmar a quadra",
+        "quadra_lote" => "Quadra e lote (ou casa, no DF) encontrados",
+        "lote" => "Lote (ou casa, no DF) encontrado, sem confirmar a quadra",
         "quadra" => "Quadra encontrada, sem o lote exato",
         "interpolacao" => "Número estimado entre vizinhos",
         "eixo" => "Só a rua foi encontrada",
@@ -128,7 +137,7 @@ public sealed class FerramentasCandeia(MotorCandeia motor, BaseMunicipal dados)
         _ => metodo,
     };
 
-    private static string Aviso(string metodo, double? raio, string? km)
+    private static string Aviso(string metodo, double? raio, string? km, bool medidoNoCnefe)
     {
         if (metodo == "falha") return "Endereço não encontrado. Nenhuma coordenada foi devolvida. Não estime uma.";
         var partes = new List<string>();
@@ -138,7 +147,7 @@ public sealed class FerramentasCandeia(MotorCandeia motor, BaseMunicipal dados)
         if (raio is null) partes.Add("Sem estimativa de erro para este ponto.");
         else if (raio > 1000) partes.Add("Margem de erro acima de 1 km. Não use como localização do endereço.");
         else if (raio > 100) partes.Add("Localização aproximada. Confira antes de usar.");
-        if (raio is not null) partes.Add(LimiteDoRaio);
+        if (raio is not null) partes.Add(medidoNoCnefe ? LimiteDoRaioSemMedicao : LimiteDoRaio);
         return string.Join(" ", partes);
     }
 

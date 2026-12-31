@@ -62,6 +62,15 @@ public sealed class CasosEscritosAMaoTestes : IDisposable
     }
 
     [Fact]
+    public async Task CasaNaoViraLote()
+    {
+        var r = await Consultar("Rua dos Lotes Casa 20");
+        Assert.Equal("dos lotes", r.ViaEncontrada);
+        Assert.Equal("eixo", r.Metodo);
+        Assert.NotEqual("verde", r.Cor);
+    }
+
+    [Fact]
     public async Task NumeroDepoisDaVirgulaEODaRua()
     {
         var r = await Consultar("Rua das Acácias, 20");
