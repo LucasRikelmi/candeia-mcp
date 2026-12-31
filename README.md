@@ -42,7 +42,7 @@ Depois, pergunte algo como "onde fica a Av. T-63, 1200, em Goiânia?".
 ```
 cliente MCP  <- stdio, JSON-RPC ->  candeia-mcp (C#)
                                       ├─ FerramentasCandeia  valida a entrada e explica o resultado
-                                      ├─ MotorCandeia        executa o candeia 1.3.1 com o Jint
+                                      ├─ MotorCandeia        executa o candeia 1.4.0 com o Jint
                                       ├─ IndiceHttp          download, sha256 e cache em disco
                                       └─ BaseMunicipal       municípios e totais do CNEFE
 ```
@@ -67,7 +67,8 @@ Para atualizar o candeia, copie `src/` do pacote do npm para `src/CandeiaMcp/can
 
 ## Limites
 
-- **O raio não é garantia.** Em teste do candeia 1.3.0 com coordenadas de outras fontes, só de 28% a 43% dos erros ficaram dentro dele, e de 40% a 93% dos pontos ficaram a até 100 m, conforme a base. É medição provisória, em amostra de desenvolvimento ([notas da versão](https://github.com/LucasRikelmi/candeia/releases/tag/v1.3.0)). As frações do campo `confianca` comparam com o próprio CNEFE e são mais otimistas.
+- **O raio não é garantia.** Ele foi ajustado para cobrir cerca de 80% dos erros, em comparação com coordenadas de fora do CNEFE. Na metade da amostra que ficou fora do ajuste, cobriu 78% nos postos (ANP), 79% nos locais de votação (TSE) e 94% nos imóveis de Belo Horizonte ([medição no candeia](https://github.com/LucasRikelmi/candeia#medição-com-coordenadas-de-fora-do-cnefe)). Quadra e lote não têm essa medição: a `confianca` deles vem do próprio CNEFE e é otimista.
+- **Número de casa não é número de porta.** "Rua X Casa 20" localiza só a rua, menos no DF, onde a casa pode ser o lote.
 - **Km de rodovia** não localiza o ponto. A resposta traz o km pedido e um ponto da via.
 - O CNEFE é de 2022. Endereços novos não aparecem.
 - Endereço sem número costuma voltar só com a rua, com raio maior.

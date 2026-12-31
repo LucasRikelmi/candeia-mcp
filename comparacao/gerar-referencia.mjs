@@ -52,7 +52,7 @@ for (const [uf, cod, arquivo] of ALVOS) {
   }
 }
 
-// Casos fixos, fora do sorteio: o que mudou de comportamento na 1.3.0 e na 1.3.1.
+// Casos fixos, fora do sorteio: o que mudou de comportamento da 1.3.0 à 1.4.0.
 for (const [municipio, endereco] of [
   ["5208707", "BR 153, KM 540"], ["5208707", "BR 153 KM 25,5"], ["5221403", "Rodovia BR 060 KM 19"],
   ["5221403", "BR 060 KM 19"], ["5208707", "BR 153 KM 540"],

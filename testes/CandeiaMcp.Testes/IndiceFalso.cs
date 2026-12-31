@@ -42,6 +42,15 @@ public sealed class IndiceFalso : HttpMessageHandler
             // Em Palmas e Brasília, a quadra faz parte do nome da via.
             ["26 qd 133"] = Rua("rua", -16.950, "10", "20", "30"),
             ["26"] = Rua("rua", -16.980, "10", "20", "30", "40", "50"),
+            // Tem o lote 20, mas nenhuma casa 20.
+            ["dos lotes"] =
+            [
+                .. new[] { "10", "20", "30" }.Select((l, i) => (object)new
+                {
+                    tp = "rua", n = (string?)null, q = "3", l, b = "centro", c = "75380000",
+                    la = -17.100 - i * 0.001, lo = -49.49, g = 1, k = 1,
+                }),
+            ],
         };
         var cidade = Publicar(Arquivo, vias);
 

@@ -40,12 +40,20 @@ public sealed class MotorTestes : IDisposable
     }
 
     [Fact]
-    public async Task ConfiancaDizQueNaoFoiMedidaEmCampo()
+    public async Task ConfiancaERaioDizemComoForamMedidos()
     {
         using var motor = new MotorCandeia(_servidor.CriarIndice());
         var ferramentas = new FerramentasCandeia(motor, BaseMunicipal.Carregar());
         var r = await ferramentas.GeocodificarEndereco("Rua das Flores, 100", IndiceFalso.Codigo, ct: Ct);
-        Assert.Contains("não com pontos conferidos em campo", r.Confianca!.ComoFoiMedido);
+        Assert.Contains("fora do CNEFE", r.Confianca!.ComoFoiMedido);
+        Assert.Contains("80%", r.Aviso);
+        Assert.True(r.RaioMetros > 0, $"raio {r.RaioMetros}");
+
+        // Quadra e lote não têm medição independente: os 80% não valem para eles.
+        var lote = await ferramentas.GeocodificarEndereco("Rua dos Lotes, Qd 3 Lt 20", IndiceFalso.Codigo, ct: Ct);
+        Assert.Equal("quadra_lote", lote.Metodo);
+        Assert.Contains("próprio CNEFE", lote.Confianca!.ComoFoiMedido);
+        Assert.DoesNotContain("80%", lote.Aviso);
     }
 
     [Fact]
